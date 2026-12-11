@@ -179,8 +179,9 @@ public final class CompanionService: @unchecked Sendable, CompanionConnectionDel
             deviceID: settings.clientIdentity.deviceID,
             timeout: requestTimeout
         )
-        let sessionStarted = try await startSessionIfAvailable()
-        let touchAvailable = sessionStarted ? try await startTouchIfAvailable() : false
+        let touchAvailable = try await startTouchIfAvailable()
+        _ = try await startSessionIfAvailable()
+        await startTVRCSessionIfAvailable()
         stateStore.setTouchAvailable(touchAvailable)
         startEventLoop()
         try await protocolHandler.subscribeEvents(["_iMC"])
@@ -238,6 +239,14 @@ public final class CompanionService: @unchecked Sendable, CompanionConnectionDel
             }
             recordTouchSetupFailure(error)
             return false
+        }
+    }
+
+    private func startTVRCSessionIfAvailable() async {
+        do {
+            try await protocolHandler.startTVRCSession(timeout: min(requestTimeout, 3.0))
+        } catch {
+            // Optional on older tvOS builds; required on newer tvOS before FetchAttentionState/app list.
         }
     }
 

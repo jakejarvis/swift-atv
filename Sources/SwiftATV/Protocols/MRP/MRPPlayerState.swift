@@ -212,8 +212,14 @@ public actor MRPPlayerState {
             snapshot.item = nil
         }
         players[MRPPlayerPathKey(bundleID: bundleID, playerID: playerID)] = snapshot
-        activeClientBundleID = bundleID
-        activePlayerID = playerID
+        // Do not overwrite the active now-playing client/player when a background client
+        // emits its initial SetStateMessage dump; setNowPlayingClient/Player own transitions.
+        if activeClientBundleID == nil {
+            activeClientBundleID = bundleID
+            activePlayerID = playerID
+        } else if activeClientBundleID == bundleID && activePlayerID == nil {
+            activePlayerID = playerID
+        }
     }
 
     private func update(with content: UpdateContentItemMessage) {
