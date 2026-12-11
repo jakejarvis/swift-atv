@@ -231,6 +231,29 @@
             XCTAssertEqual(content["_pubID"]?.stringValue, "client-device-id")
         }
 
+        func testSetupSendsTVRCSessionStartProtocolVersion12() async throws {
+            let pairVerify = FakePairVerifyFixture()
+            let server = try await FakeCompanionServer.start(pairVerify: pairVerify.responder)
+            defer { server.stop() }
+
+            let service = CompanionService(
+                host: "127.0.0.1",
+                port: server.port,
+                credentials: pairVerify.credentials,
+                touchStartTimeout: 0.05,
+                keepAliveInterval: 0
+            )
+
+            try await service.setup()
+            await service.close()
+
+            XCTAssertTrue(server.requests.contains("TVRCSessionStart"))
+            XCTAssertEqual(
+                server.requestContent(for: "TVRCSessionStart")?["ProtocolVersionKey"]?.stringValue,
+                "1.2"
+            )
+        }
+
         func testConnectionLossDuringOptionalCompanionSetupFailsSetup() async throws {
             let pairVerify = FakePairVerifyFixture()
             let server = try await FakeCompanionServer.start(

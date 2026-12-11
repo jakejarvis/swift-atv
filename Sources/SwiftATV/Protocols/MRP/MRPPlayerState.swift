@@ -128,18 +128,27 @@ public actor MRPPlayerState {
         }
     }
 
+    private func upsertClient(_ client: NowPlayingClient, for bundleID: String? = nil) -> NowPlayingClient {
+        let key = bundleID ?? client.bundleIdentifier
+        guard !key.isEmpty else { return client }
+        if (!client.hasDisplayName || client.displayName.isEmpty),
+           let existing = clients[key],
+           existing.hasDisplayName,
+           !existing.displayName.isEmpty {
+            var merged = client
+            merged.displayName = existing.displayName
+            clients[key] = merged
+            return merged
+        }
+        clients[key] = client
+        return client
+    }
+
     private func setActiveClient(_ client: NowPlayingClient) {
         guard !client.bundleIdentifier.isEmpty else {
             return
         }
-        // Preserve displayName if already populated via UpdateClientMessage/SetStateMessage.
-        if !client.hasDisplayName, let existing = clients[client.bundleIdentifier], existing.hasDisplayName {
-            var merged = client
-            merged.displayName = existing.displayName
-            clients[client.bundleIdentifier] = merged
-        } else {
-            clients[client.bundleIdentifier] = client
-        }
+        _ = upsertClient(client)
         activeClientBundleID = client.bundleIdentifier
     }
 
@@ -149,7 +158,7 @@ public actor MRPPlayerState {
             return
         }
         if path.hasClient {
-            clients[bundleID] = path.client
+            _ = upsertClient(path.client, for: bundleID)
         }
         // Per-client active player (matches pyatv player_state.py:272-278); never steal system activeClientBundleID.
         activePlayerByClient[bundleID] = ids.playerID
@@ -162,7 +171,7 @@ public actor MRPPlayerState {
         guard !client.bundleIdentifier.isEmpty else {
             return
         }
-        clients[client.bundleIdentifier] = client
+        _ = upsertClient(client)
     }
 
     private func removeClient(_ client: NowPlayingClient) {
@@ -193,9 +202,7 @@ public actor MRPPlayerState {
         guard !bundleID.isEmpty else {
             return
         }
-        if state.playerPath.hasClient {
-            clients[bundleID] = state.playerPath.client
-        }
+        let mergedClient = state.playerPath.hasClient ? upsertClient(state.playerPath.client, for: bundleID) : nil
         let playerID = ids.playerID
         var snapshot = ensureSnapshot(bundleID: bundleID, playerID: playerID)
         if state.hasPlaybackState {
@@ -206,7 +213,7 @@ public actor MRPPlayerState {
         }
         if state.hasPlayerPath {
             snapshot.playerPath = state.playerPath
-            snapshot.client = state.playerPath.hasClient ? state.playerPath.client : snapshot.client
+            snapshot.client = mergedClient ?? snapshot.client
             snapshot.player = state.playerPath.hasPlayer ? state.playerPath.player : snapshot.player
         }
         if state.hasSupportedCommands {
@@ -219,7 +226,15 @@ public actor MRPPlayerState {
             snapshot.item = nil
         }
         players[MRPPlayerPathKey(bundleID: bundleID, playerID: playerID)] = snapshot
-        // Only SetNowPlayingClientMessage changes activeClientBundleID (matches pyatv player_state.py).
+        // Bootstrap an initial active client/player when SetStateMessage arrives before
+        // SetNowPlayingClientMessage; otherwise only SetNowPlayingClientMessage switches
+        // activeClientBundleID (matches pyatv player_state.py).
+        if activeClientBundleID == nil {
+            activeClientBundleID = bundleID
+        }
+        if activePlayerByClient[bundleID] == nil {
+            activePlayerByClient[bundleID] = playerID
+        }
     }
 
     private func update(with content: UpdateContentItemMessage) {
