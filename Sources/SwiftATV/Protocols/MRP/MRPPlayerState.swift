@@ -28,7 +28,7 @@ private struct MRPPlayerSnapshot: Sendable {
 /// `MRPPlayerState` consumes.
 public actor MRPPlayerState {
     private var activeClientBundleID: String?
-    private var activePlayerID: String?
+    private var activePlayerByClient: [String: String] = [:]
     private var clients: [String: NowPlayingClient] = [:]
     private var players: [MRPPlayerPathKey: MRPPlayerSnapshot] = [:]
     private var defaultSupportedCommands: [Command: CommandInfo] = [:]
@@ -132,7 +132,14 @@ public actor MRPPlayerState {
         guard !client.bundleIdentifier.isEmpty else {
             return
         }
-        clients[client.bundleIdentifier] = client
+        // Preserve displayName if already populated via UpdateClientMessage/SetStateMessage.
+        if !client.hasDisplayName, let existing = clients[client.bundleIdentifier], existing.hasDisplayName {
+            var merged = client
+            merged.displayName = existing.displayName
+            clients[client.bundleIdentifier] = merged
+        } else {
+            clients[client.bundleIdentifier] = client
+        }
         activeClientBundleID = client.bundleIdentifier
     }
 
@@ -144,8 +151,8 @@ public actor MRPPlayerState {
         if path.hasClient {
             clients[bundleID] = path.client
         }
-        activeClientBundleID = bundleID
-        activePlayerID = ids.playerID
+        // Per-client active player (matches pyatv player_state.py:272-278); never steal system activeClientBundleID.
+        activePlayerByClient[bundleID] = ids.playerID
         var snapshot = ensureSnapshot(bundleID: bundleID, playerID: ids.playerID)
         snapshot.playerPath = path
         players[MRPPlayerPathKey(bundleID: bundleID, playerID: ids.playerID)] = snapshot
@@ -161,10 +168,10 @@ public actor MRPPlayerState {
     private func removeClient(_ client: NowPlayingClient) {
         let bundleID = client.bundleIdentifier
         clients.removeValue(forKey: bundleID)
+        activePlayerByClient.removeValue(forKey: bundleID)
         players = players.filter { $0.key.bundleID != bundleID }
         if activeClientBundleID == bundleID {
             activeClientBundleID = nil
-            activePlayerID = nil
         }
     }
 
@@ -175,8 +182,8 @@ public actor MRPPlayerState {
         }
         let key = MRPPlayerPathKey(bundleID: bundleID, playerID: ids.playerID)
         players.removeValue(forKey: key)
-        if activeClientBundleID == bundleID, activePlayerID == ids.playerID {
-            activePlayerID = nil
+        if activePlayerByClient[bundleID] == ids.playerID {
+            activePlayerByClient.removeValue(forKey: bundleID)
         }
     }
 
@@ -212,14 +219,7 @@ public actor MRPPlayerState {
             snapshot.item = nil
         }
         players[MRPPlayerPathKey(bundleID: bundleID, playerID: playerID)] = snapshot
-        // Do not overwrite the active now-playing client/player when a background client
-        // emits its initial SetStateMessage dump; setNowPlayingClient/Player own transitions.
-        if activeClientBundleID == nil {
-            activeClientBundleID = bundleID
-            activePlayerID = playerID
-        } else if activeClientBundleID == bundleID && activePlayerID == nil {
-            activePlayerID = playerID
-        }
+        // Only SetNowPlayingClientMessage changes activeClientBundleID (matches pyatv player_state.py).
     }
 
     private func update(with content: UpdateContentItemMessage) {
@@ -269,7 +269,7 @@ public actor MRPPlayerState {
         guard let bundleID = activeClientBundleID else {
             return nil
         }
-        if let playerID = activePlayerID {
+        if let playerID = activePlayerByClient[bundleID] {
             let key = MRPPlayerPathKey(bundleID: bundleID, playerID: playerID)
             if let snapshot = players[key] {
                 return snapshot
