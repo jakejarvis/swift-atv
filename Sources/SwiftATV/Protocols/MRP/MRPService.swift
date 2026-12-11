@@ -571,7 +571,7 @@ actor MRPProtocolHandler: MRPConnectionDelegate, MRPProtocolHandling {
             _ = try await connection.sendAndReceive(
                 MRPMessages.getKeyboardSession(),
                 responseType: .getKeyboardSessionMessage,
-                timeout: requestTimeout
+                timeout: min(requestTimeout, 1.0)
             )
         } catch let error {
             guard !Self.isTerminalOptionalSetupFailure(error) else {

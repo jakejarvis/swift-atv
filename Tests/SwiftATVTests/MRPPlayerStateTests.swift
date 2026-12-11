@@ -1320,6 +1320,90 @@ final class MRPPlayerStateTests: XCTestCase {
         XCTAssertEqual(stateStore.commandInfo(.play)?.localizedTitle, "Play")
     }
 
+    func testSupportedCommandsSkipsUnknownAndDeduplicates() async {
+        var unknown1 = CommandInfo()
+        unknown1.command = .unknown
+        var unknown2 = CommandInfo()
+        unknown2.command = .unknown
+        var playFirst = CommandInfo()
+        playFirst.command = .play
+        playFirst.localizedTitle = "Old Play"
+        var playLatest = CommandInfo()
+        playLatest.command = .play
+        playLatest.localizedTitle = "Play"
+
+        var commands = SupportedCommands()
+        commands.supportedCommands = [unknown1, unknown2, playFirst, playLatest]
+
+        let state = MRPPlayerState()
+        await state.process(
+            Self.setStateMessage(
+                title: "Episode 1",
+                artist: "Show",
+                album: "Season 1",
+                commands: commands
+            )
+        )
+
+        let info = await state.commandInfo(.play)
+        let unknownInfo = await state.commandInfo(.unknown)
+        XCTAssertEqual(info?.localizedTitle, "Play")
+        XCTAssertNil(unknownInfo)
+    }
+
+    func testBackgroundClientSetStateAndPlayerDoNotStealActiveClient() async {
+        let state = MRPPlayerState()
+
+        var plexClient = NowPlayingClient()
+        plexClient.bundleIdentifier = "com.plexapp.plex"
+        plexClient.displayName = "Plex"
+        var setClient = ProtocolMessageMessage()
+        setClient.type = .setNowPlayingClientMessage
+        var setClientInner = SetNowPlayingClientMessage()
+        setClientInner.client = plexClient
+        setClient.setNowPlayingClientMessage = setClientInner
+        await state.process(setClient)
+
+        var plexState = Self.setStateMessage(
+            title: "Active Movie",
+            artist: "Director",
+            album: "",
+            commands: SupportedCommands()
+        )
+        plexState.setStateMessage.playerPath.client = plexClient
+        await state.process(plexState)
+
+        // Background client advertises its own active player and state (as TVSearch/TVMusic do on tvOS 27.3).
+        var bgClient = NowPlayingClient()
+        bgClient.bundleIdentifier = "com.apple.TVSearch"
+        var bgPlayer = NowPlayingPlayer()
+        bgPlayer.identifier = "SearchPlayer"
+        var bgPath = PlayerPath()
+        bgPath.client = bgClient
+        bgPath.player = bgPlayer
+
+        var setPlayer = ProtocolMessageMessage()
+        setPlayer.type = .setNowPlayingPlayerMessage
+        var setPlayerInner = SetNowPlayingPlayerMessage()
+        setPlayerInner.playerPath = bgPath
+        setPlayer.setNowPlayingPlayerMessage = setPlayerInner
+        await state.process(setPlayer)
+
+        var bgState = Self.setStateMessage(
+            title: "Background Preview",
+            artist: "",
+            album: "",
+            commands: SupportedCommands()
+        )
+        bgState.setStateMessage.playerPath = bgPath
+        await state.process(bgState)
+
+        let playing = await state.currentPlaying
+        let activeApp = await state.currentApp
+        XCTAssertEqual(playing.title, "Active Movie")
+        XCTAssertEqual(activeApp?.identifier, "com.plexapp.plex")
+    }
+
     private static func setStateMessage(
         title: String,
         artist: String,

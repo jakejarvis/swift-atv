@@ -446,6 +446,14 @@ public actor CompanionProtocolHandler {
         return (UInt64(remoteSID) << 32) | localSID
     }
 
+    /// Open a TV Remote Client session (`TVRCSessionStart`, matches pyatv 0.18.0 for tvOS 26/27).
+    public func startTVRCSession(timeout: TimeInterval = defaultCompanionTimeout) async throws(ATVError) {
+        let content = OPACK.Value.dictionary([
+            ("ProtocolVersionKey", .string("1.2")),
+        ])
+        _ = try await sendRequest("TVRCSessionStart", content: content, timeout: timeout)
+    }
+
     /// Subscribe to events from the device.
     public func subscribeEvents(_ events: [String]) async throws(ATVError) {
         let content = OPACK.Value.dictionary([
