@@ -287,7 +287,12 @@ public actor MRPPlayerState {
     }
 
     private func commandMap(from commands: SupportedCommands) -> [Command: CommandInfo] {
-        Dictionary(uniqueKeysWithValues: commands.supportedCommands.map { ($0.command, $0) })
+        Dictionary(
+            commands.supportedCommands.compactMap { info in
+                info.command == .unknown ? nil : (info.command, info)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
     }
 
     private func playing() -> Playing {
